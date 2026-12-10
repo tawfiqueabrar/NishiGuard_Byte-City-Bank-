@@ -236,6 +236,13 @@ def shuffle(deliveries: list[dict], window: int, seed: int | None) -> list[dict]
     while index < len(out):
         chunk = out[index:index + window]
         rng.shuffle(chunk)
+        if len(chunk) > 1:
+            # Send the window concurrently like the grader's out-of-order
+            # waves; sent one by one, the reordered events would wait out
+            # the gap timeout and the early ones would turn STALE_SEQ.
+            for delivery in chunk:
+                delivery["wave"] = "ooo"
+                delivery["block"] = f"shuffle-{index}"
         out[index:index + window] = chunk
         index += window
     return out
