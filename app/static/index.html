@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NishiGuard · Byte City Bank · Night Watch</title>
+<style>
+  :root { --bg:#07090f; --panel:#0d1220; --line:#1c2740; --txt:#c9d4ea; --dim:#6b7a99;
+          --cyan:#22d3ee; --green:#34d399; --amber:#fbbf24; --red:#f87171; --violet:#a78bfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         background-image:linear-gradient(rgba(34,211,238,.04) 1px,transparent 1px),
+                          linear-gradient(90deg,rgba(34,211,238,.04) 1px,transparent 1px);
+         background-size:28px 28px; }
+  header { padding:22px 32px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .logo { font-size:20px; font-weight:700; color:#fff; letter-spacing:.5px; }
+  .logo b { color:var(--cyan); }
+  .sub { color:var(--dim); font-size:12px; }
+  .pill { margin-left:auto; padding:6px 12px; border:1px solid var(--line); border-radius:999px; font-size:12px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--dim); margin-right:6px; }
+  .ok .dot { background:var(--green); box-shadow:0 0 10px var(--green); }
+  .bad .dot { background:var(--red); box-shadow:0 0 10px var(--red); }
+  main { padding:24px 32px; display:grid; gap:20px; grid-template-columns:1fr; max-width:1300px; margin:auto; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .stat .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:1px; }
+  .stat .v { color:#fff; font-size:22px; font-weight:700; margin-top:4px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  h2 { margin:0 0 4px; font-size:15px; color:#fff; } h2 span { color:var(--cyan); }
+  p.note { margin:0 0 14px; color:var(--dim); font-size:12px; }
+  button { background:transparent; color:var(--cyan); border:1px solid var(--cyan); border-radius:8px;
+           padding:8px 14px; font:inherit; cursor:pointer; transition:.15s; }
+  button:hover { background:rgba(34,211,238,.12); box-shadow:0 0 14px rgba(34,211,238,.25); }
+  button:disabled { opacity:.4; cursor:wait; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:500; text-transform:uppercase; font-size:11px; letter-spacing:1px; }
+  .APPROVE { color:var(--green); } .HOLD { color:var(--amber); } .DECLINE { color:var(--red); } .ACK { color:var(--violet); }
+  .pass { color:var(--green); font-weight:700; } .fail { color:var(--red); font-weight:700; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  textarea, input { background:#060a14; color:var(--txt); border:1px solid var(--line); border-radius:8px;
+                    padding:9px 10px; font:inherit; }
+  textarea { width:100%; min-height:78px; resize:vertical; }
+  input { width:120px; }
+  pre { background:#060a14; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto;
+        max-height:320px; margin:10px 0 0; font-size:12px; color:#9fe8f5; }
+  .score { font-size:13px; margin-left:8px; }
+  footer { text-align:center; color:var(--dim); font-size:11px; padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="logo">Nishi<b>Guard</b> // Byte City Bank</div>
+    <div class="sub">Night Watch · real-time fraud rule engine · RUET CSE Fest 2K27</div>
+  </div>
+  <div id="health" class="pill"><span class="dot"></span><span id="htxt">checking…</span></div>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat"><div class="k">Endpoints</div><div class="v">/health · /decide</div></div>
+    <div class="stat"><div class="k">Rules</div><div class="v">English → JSON</div></div>
+    <div class="stat"><div class="k">Ordering</div><div class="v">seq + gap 1.5 s</div></div>
+    <div class="stat"><div class="k">Last replay</div><div class="v" id="lastScore">–</div></div>
+  </div>
+
+  <section>
+    <h2><span>▸</span> Replay practice night P-03</h2>
+    <p class="note">Sends the 7 official Night 0 events to <code>/decide</code> on a fresh session and compares every graded field with the expected answer.</p>
+    <div class="row"><button id="runBtn">▶ Run Night 0</button><span id="runScore" class="score"></span></div>
+    <table><thead><tr><th>seq</th><th>type</th><th>decision</th><th>reasons</th><th>rules</th><th>balance</th><th>facts</th><th>ms</th><th>check</th></tr></thead>
+      <tbody id="runBody"></tbody></table>
+  </section>
+
+  <section>
+    <h2><span>▸</span> Live rule lab</h2>
+    <p class="note">Write a rule in plain English, start a night (account A-1, balance 80000), then send transfers. The rule is compiled live by the engine.</p>
+    <textarea id="ruleText">If the amount is more than 20000 Taka and it's a transfer to a payee this customer has never paid before, hold it for the analysts as a social engineering scam and keep checking the rest.</textarea>
+    <div class="row"><button id="startBtn">⏻ Start night</button><span id="labState" class="sub"></span></div>
+    <div class="row">
+      amount <input id="amt" type="number" value="25000">
+      new payee <input id="newPayee" type="checkbox" checked style="width:auto">
+      <button id="sendBtn" disabled>➤ Send transfer</button>
+    </div>
+    <pre id="labOut">// responses appear here</pre>
+  </section>
+</main>
+<footer>NishiGuard_Byte-City-Bank · FastAPI · in-memory per-session state · built with Puku + Claude</footer>
+
+<script>
+const NIGHT0 = [{"event": {"session_id": "S-014", "seq": 1, "received_at": "2026-12-10T22:30:00+06:00", "ts": "2026-12-10T22:30:00+06:00", "type": "SESSION_START", "config": {"night_start": "2026-12-10T22:30:00+06:00", "night_end": "2026-12-11T04:00:00+06:00", "hold_capacity_per_hour": 5, "gap_timeout_ms": 1500, "accounts": [{"account_id": "A-113", "customer_id": "C-113", "balance": 80000}], "rules": {"version": "R-1", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": [{"id": "R-ATO-02", "priority": 10, "enabled": true, "text": "If the customer's SIM was swapped 60 minutes ago or less, and it's a transfer to a payee they have never paid before, and on top of both of those either the amount is 50000 Taka or more or the account has already sent 1 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, then decline it as an account takeover, freeze the account, and don't check any further rules."}]}}}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}, {"event": {"session_id": "S-014", "seq": 2, "received_at": "2026-12-10T22:40:02+06:00", "ts": "2026-12-10T22:40:00+06:00", "type": "LOGIN", "customer": {"id": "C-113", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_out": 30000, "home_geo": "Rajshahi", "account_age_days": 1460, "last_active_days": 1}, "device_id": "D-ff02", "geo": "Dhaka", "success": false}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}, {"event": {"session_id": "S-014", "seq": 3, "received_at": "2026-12-10T23:06:10+06:00", "ts": "2026-12-10T23:03:00+06:00", "type": "LOGIN", "customer": {"id": "C-113", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_out": 30000, "home_geo": "Rajshahi", "account_age_days": 1460, "last_active_days": 1}, "device_id": "D-ff02", "geo": "Dhaka", "success": false}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}, {"event": {"session_id": "S-014", "seq": 4, "received_at": "2026-12-10T23:05:04+06:00", "ts": "2026-12-10T23:05:00+06:00", "type": "SIM_SWAP", "customer": {"id": "C-113", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_out": 30000, "home_geo": "Rajshahi", "account_age_days": 1460, "last_active_days": 1}}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}, {"event": {"session_id": "S-014", "seq": 5, "received_at": "2026-12-10T23:10:00+06:00", "ts": "2026-12-10T23:10:00+06:00", "type": "RULES_UPDATE", "rules": {"version": "R-2", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": [{"id": "R-ATO-02", "priority": 10, "enabled": true, "text": "Decline it as an account takeover and freeze the account when three things come together: the customer's latest SIM swap was 60 minutes ago or less, it's a transfer to a payee this customer has never paid before, and either the amount is at least 50000 Taka or this account already made at least 1 outgoing payment (a transfer, MFS cash-out, card payment or bill payment) in the 10 minutes before this one. Once that matches, don't check any further rules."}, {"id": "R-ATO-03", "priority": 20, "enabled": true, "text": "If the customer has failed to log in 2 or more times in the 45 minutes before this event, and their SIM was swapped 60 minutes ago or less, hold it for the analysts as an account takeover, and keep checking the rest."}]}}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}, {"event": {"session_id": "S-014", "seq": 6, "received_at": "2026-12-10T23:20:03+06:00", "ts": "2026-12-10T23:20:00+06:00", "type": "TRANSFER", "customer": {"id": "C-113", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_out": 30000, "home_geo": "Rajshahi", "account_age_days": 1460, "last_active_days": 1}, "account_id": "A-113", "rail": "NPSB", "device_id": "D-ff02", "geo": "Dhaka", "counterparty": {"account_id": "X-771", "bank": "Eastern Bank", "name": "Rakib Traders", "first_seen": null}, "amount": 15000, "memo": "invest bonus"}, "status": 200, "body": {"decision": "HOLD", "reason_codes": ["ACCOUNT_TAKEOVER"], "matched_rules": ["R-ATO-03"], "actions": [], "balance_after": 65000, "facts": {"f.mins_since_sim_swap": 15, "counterparty.is_new": true, "f.out_count_10m": 0, "f.failed_logins_45m": 2}, "explanation": "HOLD by R-ATO-03 (ACCOUNT_TAKEOVER); facts: f.mins_since_sim_swap=15, counterparty.is_new=true, f.out_count_10m=0, f.failed_logins_45m=2."}}, {"event": {"session_id": "S-014", "seq": 7, "received_at": "2026-12-10T23:30:00+06:00", "ts": "2026-12-10T23:30:00+06:00", "type": "SESSION_END"}, "status": 200, "body": {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}}];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+async function post(ev) {
+  const t = performance.now();
+  const r = await fetch('/decide', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(ev) });
+  let body; try { body = await r.json(); } catch { body = {}; }
+  return { status:r.status, body, ms:Math.round(performance.now() - t) };
+}
+
+async function health() {
+  const el = $('health');
+  try {
+    const t = performance.now();
+    const r = await fetch('/health', { cache:'no-store' });
+    const j = await r.json();
+    const ok = r.ok && j.status === 'ok';
+    el.className = 'pill ' + (ok ? 'ok' : 'bad');
+    $('htxt').textContent = ok ? `ONLINE · ${Math.round(performance.now() - t)} ms` : 'DEGRADED';
+  } catch { el.className = 'pill bad'; $('htxt').textContent = 'OFFLINE'; }
+}
+health(); setInterval(health, 10000);
+
+function check(exp, got) {
+  if (exp.status !== got.status) return false;
+  for (const k of ['decision','reason_codes','matched_rules','actions','balance_after'])
+    if (k in exp.body && !same(exp.body[k], got.body[k])) return false;
+  for (const [k, v] of Object.entries(exp.body.facts || {}))
+    if (!same(v, (got.body.facts || {})[k])) return false;
+  return true;
+}
+
+$('runBtn').onclick = async () => {
+  $('runBtn').disabled = true; $('runBody').innerHTML = ''; $('runScore').textContent = 'running…';
+  const sid = 'UI-' + Date.now().toString(36);
+  let pass = 0;
+  const sorted = [...NIGHT0].sort((a, b) => a.event.seq - b.event.seq);
+  for (const d of sorted) {
+    const ev = { ...d.event, session_id: sid };
+    const got = await post(ev);
+    const ok = check(d, got); if (ok) pass++;
+    const b = got.body;
+    $('runBody').insertAdjacentHTML('beforeend', `<tr>
+      <td>${ev.seq}</td><td>${esc(ev.type)}</td>
+      <td class="${esc(b.decision || '')}">${esc(b.decision || b.error || got.status)}</td>
+      <td>${esc((b.reason_codes || []).join(', '))}</td><td>${esc((b.matched_rules || []).join(', '))}</td>
+      <td>${b.balance_after ?? ''}</td><td>${b.facts ? esc(JSON.stringify(b.facts)) : ''}</td>
+      <td>${got.ms}</td><td class="${ok ? 'pass' : 'fail'}">${ok ? 'PASS' : 'FAIL'}</td></tr>`);
+  }
+  const s = `${pass} / ${sorted.length} events correct`;
+  $('runScore').textContent = s; $('lastScore').textContent = `${pass}/${sorted.length}`;
+  $('runBtn').disabled = false;
+};
+
+// ---- live rule lab ----
+let lab = null;
+const CUSTOMER = { id:'C-1', segment:'SALARIED', age_band:'26-35', account_age_days:900,
+                   last_active_days:1, avg_monthly_out:30000, home_geo:'Rajshahi' };
+function ts(min) {
+  const d = new Date(Date.UTC(2026, 11, 10, 16, 30) + min * 60000);   // 22:30 Dhaka
+  const p = n => String(n).padStart(2, '0');
+  const local = new Date(d.getTime() + 6 * 3600000);
+  return `${local.getUTCFullYear()}-${p(local.getUTCMonth()+1)}-${p(local.getUTCDate())}T${p(local.getUTCHours())}:${p(local.getUTCMinutes())}:00+06:00`;
+}
+function show(label, r) {
+  $('labOut').textContent = `// ${label}  ·  HTTP ${r.status}  ·  ${r.ms} ms\n` + JSON.stringify(r.body, null, 2)
+    + '\n\n' + $('labOut').textContent.replace('// responses appear here', '');
+}
+$('startBtn').onclick = async () => {
+  $('startBtn').disabled = true; $('labState').textContent = 'compiling rule…';
+  lab = { sid:'LAB-' + Date.now().toString(36), seq:1, min:0 };
+  const ev = { session_id:lab.sid, seq:1, type:'SESSION_START', ts:ts(0), received_at:ts(0),
+    config:{ night_start:ts(0), night_end:ts(330), hold_capacity_per_hour:5, gap_timeout_ms:1500,
+      accounts:[{account_id:'A-1', customer_id:'C-1', balance:80000}],
+      rules:{ version:'LAB-1', default:{decision:'APPROVE', reason:'NONE'},
+        rules:[{ id:'R-LAB-1', priority:10, enabled:true, text:$('ruleText').value }] } } };
+  const r = await post(ev); show('SESSION_START', r);
+  $('labState').textContent = r.status === 200 ? `night ${lab.sid} live` : 'start failed';
+  $('sendBtn').disabled = r.status !== 200; $('startBtn').disabled = false;
+};
+$('sendBtn').onclick = async () => {
+  if (!lab) return;
+  lab.seq += 1; lab.min += 2;
+  const ev = { session_id:lab.sid, seq:lab.seq, type:'TRANSFER', ts:ts(lab.min), received_at:ts(lab.min),
+    customer:CUSTOMER, account_id:'A-1', amount:Number($('amt').value), rail:'NPSB', device_id:'D-1', geo:'Dhaka',
+    counterparty:{ account_id:'X-77', bank:'Eastern Bank', name:'Payee',
+                   first_seen: $('newPayee').checked ? null : '2026-11-01' }, memo:'demo' };
+  show(`TRANSFER seq ${lab.seq}`, await post(ev));
+};
+</script>
+</body>
+</html>

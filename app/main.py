@@ -11,7 +11,9 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from pathlib import Path
+
+from fastapi.responses import FileResponse, JSONResponse
 
 from app import session, validation
 from app.errors import ApiError
@@ -19,6 +21,15 @@ from app.errors import ApiError
 logger = logging.getLogger("night_watch")
 
 app = FastAPI(title="Night Watch", version="0.1.0")
+
+
+_INDEX = Path(__file__).parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    """Demo dashboard (not graded; the grader only calls /health and /decide)."""
+    return FileResponse(_INDEX, media_type="text/html")
 
 
 @app.get("/health")
