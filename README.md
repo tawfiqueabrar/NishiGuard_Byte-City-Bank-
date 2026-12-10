@@ -76,3 +76,19 @@ python tools/replay.py docs/Night_Watch_Night_0.json --base http://localhost:800
 Options: `--session-suffix=-t1` (replay the same night again under a new session),
 `--dup` (send every event twice and check the answer is identical), and
 `--shuffle-window N` (reorder the events within windows of N).
+
+## Rule compiler (C4)
+
+`app/rules/compiler.py` turns each rule's English `text` into an exact condition. Per text, it looks in this order:
+
+1. the in-memory cache (sha256 of the text),
+2. the hand-compiled `app/rules/overrides.py`, skipped when `NO_OVERRIDES=1`,
+3. the LLM, one call per rule, all rules in parallel, through `app/rules/llm.py`.
+
+Every LLM answer is checked by a strict validator. A failing answer is retried once with the errors attached; if it still fails, that rule never matches and the failure is logged. Compiling stays under about 5.5 s, and the service always ACKs rules events, never 422.
+
+The LLM is configured only by environment variables; see `.env.example`:
+`LLM_PROVIDER` (`openai_compatible` or `anthropic`), `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_S`.
+Without `LLM_API_KEY` the compiler uses the cache and overrides only.
+
+To test: `pytest -q` runs offline. `pytest -m live -q -s` measures accuracy on `tests/compiler_cases.json` against the real LLM.

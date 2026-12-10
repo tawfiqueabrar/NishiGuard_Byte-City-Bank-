@@ -17,9 +17,6 @@ from app.rules.types import CompiledRuleset
 from app.state import Account, HistEntry, Hold, SessionState
 from app.timeutil import hour_bucket, parse_ts
 
-COMPILATION_FAILED = {"error": "COMPILATION_FAILED"}
-
-
 # ----------------------------------------------------------------------------
 # session start / rules
 # ----------------------------------------------------------------------------
@@ -38,7 +35,7 @@ def _default_only(ruleset_json: Any) -> CompiledRuleset:
 
 
 async def start_session(event: dict) -> tuple[SessionState, int, dict]:
-    """SESSION_START -> (state, 200, ACK), or (state, 422, COMPILATION_FAILED)."""
+    """SESSION_START -> (state, 200, ACK), also when compilation failed."""
     config = event.get("config") or {}
     accounts = {
         raw["account_id"]: Account(raw["account_id"], raw["customer_id"], raw["balance"])
@@ -57,8 +54,8 @@ async def start_session(event: dict) -> tuple[SessionState, int, dict]:
         ruleset=ruleset,
     )
     state.history.append(HistEntry(event["seq"], event["type"], parse_ts(event["ts"]), event))
-    if failed:
-        return state, 422, dict(COMPILATION_FAILED)
+    # Never 422 (RULES.md B.5): the expected answer is always the ACK. After a
+    # failed compile the night runs on the ruleset's default only.
     return state, 200, ack_body()
 
 
@@ -89,7 +86,7 @@ async def process_event(state: SessionState, event: dict) -> tuple[int, dict]:
 async def _rules_update(state: SessionState, event: dict) -> tuple[int, dict]:
     new = await compiler.compile_ruleset(event.get("rules") or {})
     if not new.ok:
-        return 422, dict(COMPILATION_FAILED)  # the previous ruleset stays in force
+        return 200, ack_body()  # never 422; the previous ruleset stays in force
     state.ruleset = new
     return 200, ack_body()
 

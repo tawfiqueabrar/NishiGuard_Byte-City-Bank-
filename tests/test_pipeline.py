@@ -321,7 +321,7 @@ async def test_rules_update_replaces_or_keeps(risk, monkeypatch):
 
     monkeypatch.setattr(compiler, "compile_ruleset", failing)
     status, body = await pipeline.process_event(st, _rules_update("R-3"))
-    assert (status, body) == (422, {"error": "COMPILATION_FAILED"})
+    assert status == 200 and body["decision"] == "ACK"  # never 422
     assert st.ruleset.version == "R-2" and st.history[-1].type == "RULES_UPDATE"
 
 
@@ -347,7 +347,7 @@ async def test_failed_start_session_keeps_night_with_default_only(risk, monkeypa
 
     monkeypatch.setattr(compiler, "compile_ruleset", failing)
     st, status, body = await pipeline.start_session(_start())
-    assert (status, body) == (422, {"error": "COMPILATION_FAILED"})
+    assert status == 200 and body["decision"] == "ACK"  # never 422
     assert st.ruleset.rules == []
     assert (st.ruleset.default_decision, st.ruleset.default_reason) == ("HOLD", "MULE_ACTIVITY")
     _, body = await pipeline.process_event(st, transfer(1_000))
