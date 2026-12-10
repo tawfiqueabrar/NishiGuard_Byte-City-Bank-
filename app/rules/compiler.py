@@ -180,6 +180,15 @@ def _from_override(text: str) -> dict | None:
             "freeze": bool(o.get("freeze", False)), "stop": bool(o.get("stop", False))}
 
 
+RETRY_WINDOW_S = float(os.environ.get("LLM_RETRY_WINDOW_S", "120"))
+
+
+def _transient(exc: Exception) -> bool:
+    """Rate limits, overload and timeouts are worth waiting out."""
+    msg = str(exc)
+    return any(code in msg for code in ("429", "503", "500", "502", "504", "timeout"))
+
+
 async def _ask_llm(text: str) -> dict | None:
     global _warned_no_key
     if not llm.configured():
@@ -188,17 +197,30 @@ async def _ask_llm(text: str) -> dict | None:
             _warned_no_key = True
         return None
     user = f"Text: {text}\nJSON:"
+    loop = asyncio.get_running_loop()
+    give_up_at = loop.time() + RETRY_WINDOW_S
+    backoff = 1.0
     errors: list[str] = []
-    for attempt in (1, 2):
+    attempt = 0
+    while attempt < 2:
         prompt = user if not errors else (
             f"{user}\n\nYour previous answer was invalid:\n- " + "\n- ".join(errors)
             + "\nFix these and answer again with one JSON object.")
         try:
             answer = normalize(await llm.complete_json(system_prompt(), prompt))
         except llm.LLMError as exc:
-            logger.error("LLM compile failed (attempt %d): %s", attempt, exc)
-            errors = [f"the reply could not be used ({exc})"]
+            if _transient(exc) and loop.time() + backoff < give_up_at:
+                # Rate-limited or overloaded: keep trying in the background. If this
+                # misses the request's budget, the late swap installs the result.
+                logger.warning("LLM busy (%s); retrying in %.0fs", str(exc)[:40], backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 20.0)
+                continue
+            attempt += 1
+            logger.error("LLM compile failed (attempt %d): %s", attempt, str(exc)[:120])
+            errors = [f"the reply could not be used ({str(exc)[:80]})"]
             continue
+        attempt += 1
         errors = validate(answer, text)
         if not errors:
             return {k: answer[k] for k in ("when", "decision", "reason", "freeze", "stop")}
@@ -271,8 +293,10 @@ async def _compile_ruleset(ruleset_json: dict) -> CompiledRuleset:
         result = None
         if task is not None and task.done() and not task.cancelled() and task.exception() is None:
             result = task.result()
+        late = result is None and task is not None and not task.done()
         if result is None:
-            logger.error("rule %r compiled to never-match", rule.get("id"))
+            logger.error("rule %r compiled to never-match%s", rule.get("id"),
+                         " for now (compile still running)" if late else "")
             result = {"when": NEVER, "decision": default_decision, "reason": default_reason,
                       "freeze": False, "stop": False}
         compiled.append(CompiledRule(
@@ -286,8 +310,33 @@ async def _compile_ruleset(ruleset_json: dict) -> CompiledRuleset:
             stop=result["stop"],
             text=text,
         ))
+        if late:
+            task.add_done_callback(lambda t, placeholder=compiled[-1]: _late_swap(t, placeholder))
 
     return CompiledRuleset(str(ruleset_json.get("version", "")), default_decision, default_reason, compiled, ok=True)
+
+
+def _late_swap(task: asyncio.Task, placeholder: CompiledRule) -> None:
+    """A compile that missed the budget finished: install it in place.
+
+    Each session's live ruleset holds this very CompiledRule object, so every
+    session using that ruleset sees the real rule from its next event on.
+    Answers already given (and their stored duplicates) do not change.
+    """
+    try:
+        if task.cancelled() or task.exception() is not None:
+            return
+        result = task.result()
+        if result is None:
+            return
+        placeholder.when = result["when"]
+        placeholder.decision = result["decision"]
+        placeholder.reason = result["reason"]
+        placeholder.freeze = result["freeze"]
+        placeholder.stop = result["stop"]
+        logger.warning("late compile installed for rule %r", placeholder.id)
+    except Exception:
+        logger.exception("late compile swap failed")
 
 
 def precompile(ruleset_json: dict) -> None:

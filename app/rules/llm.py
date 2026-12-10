@@ -3,7 +3,10 @@
     LLM_PROVIDER   "openai_compatible" (default) | "anthropic"
     LLM_BASE_URL   e.g. https://host/v1           (openai_compatible)
     LLM_API_KEY    never logged
-    LLM_MODEL      model name
+    LLM_MODEL      primary model name
+    LLM_FALLBACK_MODEL    tried when the primary fails (timeout, 429, 5xx, bad JSON)
+    LLM_REASONING_EFFORT  sent as "reasoning_effort" to the PRIMARY model only
+                          (some fallback models reject it with HTTP 400)
     LLM_TIMEOUT_S  per-call timeout in seconds (default 5)
 
 A local `.env` is loaded if present. `complete_json()` returns the first JSON
@@ -59,14 +62,29 @@ def extract_json(text: str) -> dict:
     raise LLMError("no JSON object in the reply")
 
 
-async def complete_json(system: str, user: str) -> dict:
-    """One completion; returns the parsed JSON object."""
+async def complete_json(system: str, user: str, timeout: float | None = None) -> dict:
+    """One completion; returns the parsed JSON object.
+
+    The primary model (LLM_MODEL) is tried first; on any failure (timeout, 429,
+    5xx, unusable reply) the same request goes to LLM_FALLBACK_MODEL if set.
+    """
     if not configured():
         raise LLMError("LLM_API_KEY is not set")
     provider = os.environ.get("LLM_PROVIDER", "openai_compatible").strip().lower()
     if provider == "anthropic":
         return await _anthropic(system, user)
-    return await _openai_compatible(system, user)
+
+    primary = os.environ.get("LLM_MODEL", "")
+    fallback = os.environ.get("LLM_FALLBACK_MODEL", "")
+    effort = os.environ.get("LLM_REASONING_EFFORT", "").strip()
+    t = timeout if timeout is not None else _timeout()
+    try:
+        return await _openai_compatible(system, user, primary, {"reasoning_effort": effort} if effort else {}, t)
+    except LLMError as exc:
+        if not fallback or fallback == primary:
+            raise
+        logger.warning("primary model failed (%s); trying the fallback model", exc)
+        return await _openai_compatible(system, user, fallback, {}, t)
 
 
 # ----------------------------------------------------------------------------
@@ -83,24 +101,25 @@ def _http() -> httpx.AsyncClient:
     return _client
 
 
-async def _openai_compatible(system: str, user: str) -> dict:
+async def _openai_compatible(system: str, user: str, model: str, extra: dict, timeout: float) -> dict:
     base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
     if not base:
         raise LLMError("LLM_BASE_URL is not set")
     headers = {"Authorization": f"Bearer {os.environ['LLM_API_KEY']}", "Content-Type": "application/json"}
     body: dict[str, Any] = {
-        "model": os.environ.get("LLM_MODEL", ""),
+        "model": model,
         "temperature": 0,
+        **extra,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
     }
     url = f"{base}/chat/completions"
     try:
-        resp = await _http().post(url, json=body, headers=headers, timeout=_timeout())
+        resp = await _http().post(url, json=body, headers=headers, timeout=timeout)
         if 400 <= resp.status_code < 500 and resp.status_code not in (401, 403, 429):
             # some servers reject response_format: retry once without it
             body.pop("response_format")
-            resp = await _http().post(url, json=body, headers=headers, timeout=_timeout())
+            resp = await _http().post(url, json=body, headers=headers, timeout=timeout)
         if resp.status_code != 200:
             raise LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         content = resp.json()["choices"][0]["message"]["content"]

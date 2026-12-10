@@ -20,5 +20,9 @@ services:
         sync: false
       - key: LLM_MODEL
         sync: false
+      - key: LLM_FALLBACK_MODEL
+        sync: false
+      - key: LLM_REASONING_EFFORT
+        sync: false
       - key: LLM_TIMEOUT_S
         value: "5"

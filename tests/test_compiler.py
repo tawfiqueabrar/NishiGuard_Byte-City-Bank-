@@ -254,10 +254,12 @@ async def test_unusable_json_is_not_ok():
 @pytest.mark.live
 @pytest.mark.asyncio
 @pytest.mark.skipif(not os.environ.get("LLM_API_KEY"), reason="LLM_API_KEY not set")
-async def test_live_accuracy(monkeypatch):
+async def test_live_accuracy(monkeypatch, request):
+    if "live" not in (request.config.getoption("-m") or ""):
+        pytest.skip("live LLM test: run with pytest -m live")
     monkeypatch.setenv("NO_OVERRIDES", "1")
     monkeypatch.setattr(compiler, "COMPILE_BUDGET_S", 30.0)
-    sem = asyncio.Semaphore(8)
+    sem = asyncio.Semaphore(int(os.environ.get("LIVE_CONCURRENCY", "4")))
 
     async def one(case):
         async with sem:
@@ -275,3 +277,40 @@ async def test_live_accuracy(monkeypatch):
         print("FAIL:", c["text"][:90], "\n  expected", json.dumps(c["expected"], ensure_ascii=False),
               "\n  got     ", json.dumps(g, ensure_ascii=False))
     assert acc >= 0.90
+
+
+@pytest.mark.asyncio
+async def test_late_compile_is_swapped_into_the_live_ruleset(monkeypatch):
+    case = CASES[3]
+    monkeypatch.setattr(compiler, "COMPILE_BUDGET_S", 0.05)
+    monkeypatch.setattr(llm, "configured", lambda: True)
+
+    async def slow(system, user):
+        await asyncio.sleep(0.3)
+        return case["expected"]
+
+    monkeypatch.setattr(llm, "complete_json", slow)
+    rs = await compiler.compile_ruleset(ruleset(case["text"]))
+    assert rs.rules[0].when == {"any": []}           # missed the budget: never matches for now
+    await asyncio.sleep(0.5)
+    assert same(rs.rules[0].__dict__, case["expected"])  # the same object now holds the real rule
+
+
+@pytest.mark.asyncio
+async def test_fallback_model_and_reasoning_effort_only_on_primary(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_MODEL", "primary")
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "fallback")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "none")
+    calls = []
+
+    async def fake(system, user, model, extra, timeout):
+        calls.append((model, extra))
+        if model == "primary":
+            raise llm.LLMError("HTTP 503: overloaded")
+        return {"ok": True}
+
+    monkeypatch.setattr(llm, "_openai_compatible", fake)
+    assert await llm.complete_json("s", "u") == {"ok": True}
+    assert calls == [("primary", {"reasoning_effort": "none"}), ("fallback", {})]
