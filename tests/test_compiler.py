@@ -23,6 +23,9 @@ def fresh(monkeypatch):
     monkeypatch.setattr(compiler, "_cache", {})
     monkeypatch.setattr(compiler, "_tasks", {})
     monkeypatch.delenv("NO_OVERRIDES", raising=False)
+    # These tests exercise the LLM path; the deterministic parser has its own
+    # tests (tests/test_parser.py) and is switched off here.
+    monkeypatch.setenv("NO_PARSER", "1")
 
 
 def canon(cond):

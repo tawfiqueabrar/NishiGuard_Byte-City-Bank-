@@ -1,8 +1,9 @@
 """English rule compiler — Part 5 (C4).
 
 Per rule text the lookup order is:
-    in-memory cache (sha256 of the text) -> overrides.OVERRIDES -> LLM
-(`NO_OVERRIDES=1` skips the overrides, for testing the LLM path).
+    in-memory cache (sha256 of the text) -> overrides.OVERRIDES
+    -> deterministic parser (app/rules/parser.py, instant) -> LLM
+(`NO_OVERRIDES=1` / `NO_PARSER=1` skip a stage, for testing the LLM path).
 
 Every LLM answer goes through `validate()`. A failing answer is retried once
 with the errors appended; if it still fails (or the LLM is unavailable, or
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app import constants
-from app.rules import llm
+from app.rules import llm, parser
 from app.rules.keywords import KEYWORDS, is_known
 from app.rules.types import CompiledRule, CompiledRuleset
 
@@ -34,7 +35,7 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger("night_watch.compiler")
 
-COMPILE_BUDGET_S = float(os.environ.get("COMPILE_BUDGET_S", "5.5"))  # < 6 s, inside the 8 s HTTP limit
+COMPILE_BUDGET_S = float(os.environ.get("COMPILE_BUDGET_S", "6.5"))  # inside the 8 s HTTP limit
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 LIST_OPS = {"in", "not_in", "contains_any"}
 INT_OPS = {"gt", "gte", "lt", "lte"}
@@ -180,6 +181,25 @@ def _from_override(text: str) -> dict | None:
             "freeze": bool(o.get("freeze", False)), "stop": bool(o.get("stop", False))}
 
 
+def _from_parser(text: str) -> dict | None:
+    """Deterministic compile (instant). None when the parser is not confident."""
+    if os.environ.get("NO_PARSER") == "1":
+        return None
+    try:
+        result = parser.parse_rule(text)
+    except parser.ParseError as exc:
+        logger.warning("parser declined (%s); asking the LLM: %.100s", exc, text)
+        return None
+    except Exception:
+        logger.exception("parser crashed; asking the LLM")
+        return None
+    errors = validate(result, text)
+    if errors:
+        logger.warning("parser output failed validation %s; asking the LLM", errors)
+        return None
+    return {k: result[k] for k in ("when", "decision", "reason", "freeze", "stop")}
+
+
 RETRY_WINDOW_S = float(os.environ.get("LLM_RETRY_WINDOW_S", "120"))
 
 
@@ -235,6 +255,8 @@ async def compile_text(text: str) -> dict | None:
     if key in _cache:
         return _cache[key]
     compiled = _from_override(text)
+    if compiled is None:
+        compiled = _from_parser(text)
     if compiled is None:
         compiled = await _ask_llm(text)
     if compiled is not None:
