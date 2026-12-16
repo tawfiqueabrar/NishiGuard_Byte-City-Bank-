@@ -423,7 +423,11 @@ def _leaf(s: str, ctx: _Ctx) -> dict:
         return {"fact": _fact(subj, ctx, info), "op": op, "value": num}
 
     # --- eq with an explicit value
-    m = re.search(r"\b(?:is exactly|is equal to|equals|equal to|is|was|are|=)\s+((?:the (?:number|string)\s+)?(?:qq\d+qq|-?\d+)|true|false|null|[a-z][\w+ -]{0,30})\s*$", s)
+    # An explicit operator wins over a plain "is": in "whether the payee is new equals
+    # the number 1" the value is "the number 1", not "new equals the number 1".
+    _eq_value = r"\s+((?:the (?:number|string)\s+)?(?:qq\d+qq|-?\d+)|true|false|null|[a-z][\w+ -]{0,30})\s*$"
+    m = (re.search(r"\b(?:is exactly|is equal to|equals|equal to|=)" + _eq_value, s)
+         or re.search(r"\b(?:is|was|are)" + _eq_value, s))
     if m:
         subj = s[:m.start()]
         val_txt = m.group(1)
@@ -684,7 +688,7 @@ def parse_rule(text: str) -> dict:
     when = _cond(cond_text, ctx)
 
     # every number and quoted value of the condition must have been used
-    nums_in_text = [int(n) for n in re.findall(r"(?<![\w.])-?\d+(?![\w.])", re.sub(r"qq\d+qq|pp\d+pp|ll\d+ll", " ", cond_text))]
+    nums_in_text = [int(n) for n in re.findall(r"(?<![\w.])-?\d+(?![\w]|\.\d)", re.sub(r"qq\d+qq|pp\d+pp|ll\d+ll", " ", cond_text))]
     for n in ctx.used_numbers:
         if n in nums_in_text:
             nums_in_text.remove(n)

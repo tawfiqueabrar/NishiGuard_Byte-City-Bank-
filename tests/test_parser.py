@@ -10,11 +10,13 @@ from app.rules.parser import ParseError, parse_rule
 CASES = json.loads((Path(__file__).parent / "compiler_cases.json").read_text(encoding="utf-8"))
 
 
-def _norm(d: dict) -> dict:
-    """Any unknown.* name means the same thing: a missing fact."""
-    text = json.dumps(d)
+def _norm(d: dict) -> str:
+    """Canonical JSON text, so the comparison is type-strict (in Python, True == 1).
+
+    Any unknown.* name means the same thing: a missing fact.
+    """
     import re
-    return json.loads(re.sub(r'"unknown\.[^"]*"', '"unknown"', text))
+    return re.sub(r'"unknown\.[^"]*"', '"unknown"', json.dumps(d, sort_keys=True))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[str(i) for i in range(len(CASES))])
@@ -62,3 +64,14 @@ def test_paraphrases(text, when):
 def test_declines_when_unsure(text):
     with pytest.raises(ParseError):
         parse_rule(text)
+
+
+def test_number_one_trap_is_not_a_boolean():
+    # Rule Language §1.4: "whether the payee is new equals the number 1" never matches.
+    for text in [
+        "Approve it with no fraud reason and keep checking the rest if whether the payee is new equals the number 1.",
+        "If whether the payee is new equals the number 1, hold it as a social engineering scam and keep checking the rest.",
+    ]:
+        when = parse_rule(text)["when"]
+        assert json.dumps(when) == json.dumps(L("counterparty.is_new", "eq", 1))
+

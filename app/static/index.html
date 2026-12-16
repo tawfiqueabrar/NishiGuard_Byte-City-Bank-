@@ -35,6 +35,8 @@
   button:disabled { opacity:.4; cursor:wait; }
   table { width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px; }
   th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td:not(:nth-child(7)) { white-space:nowrap; }   /* keep ids like R-ATO-03 on one line */
+  td:nth-child(7) { word-break:break-word; }
   th { color:var(--dim); font-weight:500; text-transform:uppercase; font-size:11px; letter-spacing:1px; }
   .APPROVE { color:var(--green); } .HOLD { color:var(--amber); } .DECLINE { color:var(--red); } .ACK { color:var(--violet); }
   .pass { color:var(--green); font-weight:700; } .fail { color:var(--red); font-weight:700; }
@@ -174,12 +176,15 @@ $('startBtn').onclick = async () => {
 };
 $('sendBtn').onclick = async () => {
   if (!lab) return;
-  lab.seq += 1; lab.min += 2;
-  const ev = { session_id:lab.sid, seq:lab.seq, type:'TRANSFER', ts:ts(lab.min), received_at:ts(lab.min),
+  // A 400 does not use up its seq, so only move on once the event was accepted.
+  const seq = lab.seq + 1, min = lab.min + 2;
+  const ev = { session_id:lab.sid, seq, type:'TRANSFER', ts:ts(min), received_at:ts(min),
     customer:CUSTOMER, account_id:'A-1', amount:Number($('amt').value), rail:'NPSB', device_id:'D-1', geo:'Dhaka',
     counterparty:{ account_id:'X-77', bank:'Eastern Bank', name:'Payee',
                    first_seen: $('newPayee').checked ? null : '2026-11-01' }, memo:'demo' };
-  show(`TRANSFER seq ${lab.seq}`, await post(ev));
+  const r = await post(ev);
+  if (r.status !== 400) { lab.seq = seq; lab.min = min; }
+  show(`TRANSFER seq ${seq}`, r);
 };
 </script>
 </body>
