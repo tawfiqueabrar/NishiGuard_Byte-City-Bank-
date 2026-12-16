@@ -1,0 +1,23 @@
+name: keep-alive
+
+# Outside pinger for the Render free instance. The app also pings itself
+# (app/main.py), but that can't wake an instance that has already gone to sleep;
+# this does. GitHub's cron can be a few minutes late, so it runs every 5 minutes,
+# well inside Render's 15-minute idle limit.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping /health
+        run: |
+          for i in 1 2 3; do
+            if curl -fsS -m 60 https://nishiguard-byte-city-bank.onrender.com/health; then exit 0; fi
+            sleep 10
+          done
+          exit 1
